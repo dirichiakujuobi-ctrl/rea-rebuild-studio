@@ -1,420 +1,655 @@
-(function () {
-  "use strict";
+const state = {captures: [], selected: null, importedBytes: 0, diffGeneration: 0};
+const MAX_CAPTURES = 12;
+const MAX_CAPTURE_BYTES = 40_000_000;
+const MAX_SESSION_BYTES = 100_000_000;
+const $ = selector => document.querySelector(selector);
+const listEl = $("#capture-list");
+const fileInput = $("#file-input");
+const toastEl = $("#toast");
+let toastTimer;
 
-  var STORAGE_KEY = "tracebook.case.v1";
-  var today = new Date().toISOString().slice(0, 10);
-  var demoCase = {
-    schemaVersion: 1,
-    meta: {
-      title: "How notes export works",
-      target: "Papertrail Notes (fictional sample)",
-      version: "Illustrative demo",
-      environment: "Desktop web · Chromium",
-      date: today,
-      scope: "Illustrative sample only. This product and its observations are fictional; no real application was inspected."
-    },
-    steps: [
-      { id: "S01", action: "Open the export menu", result: "A menu appears with CSV and JSON options.", notes: "Sample UI walkthrough; illustrative only." },
-      { id: "S02", action: "Choose “CSV”", result: "A field selection dialog appears before download.", notes: "No network or file behavior is asserted by this sample." },
-      { id: "S03", action: "Confirm the export", result: "The demo shows a completion message.", notes: "A real investigation should inspect the downloaded file and capture the relevant source." }
-    ],
-    evidence: [
-      { id: "E01", type: "observed", text: "The export menu displays CSV and JSON options.", source: "Sample screen · export-menu", note: "Fictional screen observation included to demonstrate the format.", stepId: "S01", image: "" },
-      { id: "E02", type: "observed", text: "Selecting CSV opens a field selection dialog.", source: "Sample screen · field-dialog", note: "Fictional screen observation included to demonstrate the format.", stepId: "S02", image: "" },
-      { id: "E03", type: "inference", text: "The export likely uses a separate serialization step after field selection.", source: "No implementation source attached", note: "This is an example inference, not a verified implementation fact.", stepId: "S02", image: "" },
-      { id: "E04", type: "unknown", text: "Does the exported file preserve the same column order as the dialog?", source: "Not checked in this sample", note: "A real case should inspect the output file.", stepId: "S03", image: "" }
-    ]
-  };
+function toast(message) {
+  toastEl.textContent = message;
+  toastEl.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove("show"), 2600);
+}
 
-  var state = loadCase();
-  var activeFilter = "all";
-  var searchQuery = "";
-  var saveTimer = null;
-  var toastTimer = null;
-  var el = function (id) { return document.getElementById(id); };
+function node(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined && text !== null) element.textContent = String(text);
+  return element;
+}
 
-  function clone(value) { return JSON.parse(JSON.stringify(value)); }
-  function loadCase() {
-    try {
-      var saved = localStorage.getItem(STORAGE_KEY);
-      if (saved) return normalizeCase(JSON.parse(saved));
-    } catch (err) { /* A fresh case is safer than partially parsing corrupt local data. */ }
-    return clone(demoCase);
-  }
-  function normalizeCase(value) {
-    if (!value || !value.meta || !Array.isArray(value.steps) || !Array.isArray(value.evidence)) throw new Error("Invalid case file");
+function cleanText(value, limit = 500) {
+  return String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, limit);
+}
+
+function safeCount(value) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 0 ? number : 0;
+}
+
+function markdownInline(value) {
+  return cleanText(value, 1000).replace(/[\\`*_{}\[\]()<>#+.!|]/g, "\\$&");
+}
+
+function idFor(capture) {
+  return `${capture.capturedAt || "capture"}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function safeScreenshot(value) {
+  return typeof value === "string" && value.length < 16000000 && /^data:image\/png;base64,[a-z0-9+/=]+$/i.test(value) ? value : null;
+}
+
+function cleanPageUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return "(URL not recorded)";
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+    return url.href;
+  } catch { return "(URL not recorded)"; }
+}
+
+function cleanSourcePath(value) {
+  if (typeof value !== "string") return "unknown source";
+  const trimmed = value.trim();
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol === "https:" || url.protocol === "http:") return cleanPageUrl(trimmed);
+  } catch { /* Source paths are plain text, not links. */ }
+  return trimmed.split(/[\\/]+/).filter(part => part && part !== "." && part !== "..").join("/").slice(0, 300) || "unknown source";
+}
+
+function cleanEvidence(items) {
+  if (!Array.isArray(items)) return [];
+  return items.filter(item => item && typeof item === "object" && typeof item.value === "string").slice(0, 12000).map((item, index) => ({
+    id: typeof item.id === "string" ? item.id.slice(0, 40) : `I${index + 1}`,
+    category: cleanText(typeof item.category === "string" ? item.category : "Finding", 120),
+    value: cleanText(item.value),
+    source: {path: cleanSourcePath(item.source?.path), line: Number.isInteger(item.source?.line) && item.source.line > 0 ? item.source.line : undefined},
+    basis: cleanText(typeof item.basis === "string" ? item.basis : "unspecified evidence", 80)
+  }));
+}
+
+function validateCapture(data, filename) {
+  if (!data || typeof data !== "object") throw new Error(`${filename}: unsupported evidence file.`);
+  if (data.format === "rea-workbench.report/v1") {
+    const name = cleanText(typeof data.target?.name === "string" ? data.target.name : "Local project", 160) || "Local project";
+    const kinds = Array.isArray(data.target?.kind) ? data.target.kind.filter(item => typeof item === "string").map(item => cleanText(item, 80)).slice(0, 12) : [];
+    const rawSummary = data.summary && typeof data.summary === "object" ? data.summary : {};
+    const fileTypes = {};
+    if (rawSummary.fileTypes && typeof rawSummary.fileTypes === "object" && !Array.isArray(rawSummary.fileTypes)) {
+      for (const [label, count] of Object.entries(rawSummary.fileTypes).slice(0, 20)) fileTypes[cleanText(label, 80)] = safeCount(count);
+    }
     return {
-      schemaVersion: 1,
-      meta: {
-        title: String(value.meta.title || "Untitled investigation"),
-        target: String(value.meta.target || ""),
-        version: String(value.meta.version || ""),
-        environment: String(value.meta.environment || ""),
-        date: String(value.meta.date || today),
-        scope: String(value.meta.scope || "")
+      id: idFor(data), fileName: filename, type: "analysis-report", format: data.format,
+      capturedAt: typeof data.generatedAt === "string" ? data.generatedAt : "",
+      target: {name, kind: kinds}, summary: {
+        filesScanned: safeCount(rawSummary.filesScanned), bytesRead: safeCount(rawSummary.bytesRead),
+        evidenceCount: safeCount(rawSummary.evidenceCount), fileTypes
       },
-      steps: value.steps.map(function (step, index) {
-        return { id: String(step.id || ("S" + String(index + 1).padStart(2, "0"))), action: String(step.action || ""), result: String(step.result || ""), notes: String(step.notes || "") };
-      }),
-      evidence: value.evidence.map(function (item, index) {
-        var type = ["observed", "inference", "unknown"].indexOf(item.type) >= 0 ? item.type : "unknown";
-        return { id: String(item.id || ("E" + String(index + 1).padStart(2, "0"))), type: type, text: String(item.text || ""), source: String(item.source || ""), note: String(item.note || ""), stepId: String(item.stepId || ""), image: typeof item.image === "string" ? item.image : "" };
-      })
+      evidence: cleanEvidence(data.evidence), limitations: Array.isArray(data.limitations) ? data.limitations.filter(item => typeof item === "string").map(item => cleanText(item)).slice(0, 100) : [],
+      page: {url: `local://${encodeURIComponent(name)}`, title: `${name} · static analysis`, viewport: {}, document: {}},
+      headings: [], controls: [], scripts: [], stylesheets: [], resources: [], nodes: [], coverage: {}, viewportScreenshot: null
     };
   }
-  function esc(value) {
-    return String(value == null ? "" : value).replace(/[&<>"']/g, function (char) {
-      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[char];
-    });
-  }
-  function safeLink(value) {
-    try {
-      var url = new URL(value);
-      return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
-    } catch (err) { return ""; }
-  }
-  function paragraph(value) { return esc(value).replace(/\n/g, "<br>"); }
-  function byId(id) { return state.evidence.find(function (item) { return item.id === id; }); }
-  function stepById(id) { return state.steps.find(function (step) { return step.id === id; }); }
-  function evidenceForStep(stepId) { return state.evidence.filter(function (item) { return item.stepId === stepId; }); }
-  function nextId(prefix, records) {
-    var max = records.reduce(function (highest, record) {
-      var match = record.id.match(/(\d+)$/);
-      return match ? Math.max(highest, Number(match[1])) : highest;
-    }, 0);
-    return prefix + String(max + 1).padStart(2, "0");
-  }
-  function showToast(message) {
-    var box = el("toast");
-    box.textContent = message;
-    box.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { box.classList.remove("show"); }, 2300);
-  }
-  function scheduleSave() {
-    el("saveState").innerHTML = "<i></i> Saving…";
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(function () {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-        el("saveState").innerHTML = "<i></i> Saved locally";
-      } catch (err) {
-        el("saveState").innerHTML = "<i style=\"background:#c87458\"></i> Storage full — export backup";
-        showToast("This browser is low on storage. Export a JSON backup.");
-      }
-    }, 220);
-  }
-  function updateMetaFromForm() {
-    state.meta.title = el("caseTitle").value.trim() || "Untitled investigation";
-    state.meta.target = el("caseTarget").value.trim();
-    state.meta.version = el("caseVersion").value.trim();
-    state.meta.environment = el("caseEnvironment").value.trim();
-    state.meta.date = el("caseDateInput").value || today;
-    state.meta.scope = el("caseScope").value.trim();
-    el("crumbTitle").textContent = state.meta.title;
-    scheduleSave();
-    renderStats();
-    renderReport();
-  }
-  function fillMeta() {
-    el("caseTitle").value = state.meta.title;
-    el("caseTarget").value = state.meta.target;
-    el("caseVersion").value = state.meta.version;
-    el("caseEnvironment").value = state.meta.environment;
-    el("caseDateInput").value = state.meta.date;
-    el("caseScope").value = state.meta.scope;
-    el("crumbTitle").textContent = state.meta.title;
-    el("caseDate").textContent = state.meta.date === today ? "TODAY" : state.meta.date.toUpperCase();
-  }
-  function renderStats() {
-    var observed = state.evidence.filter(function (item) { return item.type === "observed"; }).length;
-    var inferences = state.evidence.filter(function (item) { return item.type === "inference"; }).length;
-    var unknowns = state.evidence.filter(function (item) { return item.type === "unknown"; }).length;
-    var cited = state.evidence.filter(function (item) { return item.source.trim() && item.source.toLowerCase() !== "not yet known" && item.source.toLowerCase() !== "not checked in this sample"; }).length;
-    var coverage = state.evidence.length ? Math.round((cited / state.evidence.length) * 100) : 0;
-    var stats = [
-      ["↳", state.steps.length, "Flow steps"],
-      ["⌕", observed, "Observed facts"],
-      ["◇", inferences, "Inferences"],
-      ["?", unknowns, "Open questions"]
-    ];
-    el("statsGrid").innerHTML = stats.map(function (item) {
-      return "<div class=\"stat-card\"><span class=\"stat-icon\">" + item[0] + "</span><span class=\"stat-copy\"><strong>" + item[1] + "</strong><span>" + item[2] + "</span></span></div>";
-    }).join("");
-    el("stepCount").textContent = String(state.steps.length).padStart(2, "0");
-    el("evidenceCount").textContent = String(state.evidence.length).padStart(2, "0");
-    el("coverageNumber").textContent = coverage + "%";
-    el("coverageLabel").textContent = "findings with a source";
-    el("coverageBar").style.width = coverage + "%";
-    el("unknownCount").textContent = String(unknowns);
-    el("scopeCheck").textContent = state.meta.scope ? "Done" : "Add scope";
-    el("filterAll").textContent = String(state.evidence.length);
-    el("filterObserved").textContent = String(observed);
-    el("filterInference").textContent = String(inferences);
-    el("filterUnknown").textContent = String(unknowns);
-  }
-  function renderStepRow(step, index, full) {
-    var linked = evidenceForStep(step.id);
-    var chips = linked.map(function (item) { return "<span class=\"evidence-chip\">" + esc(item.id) + " · " + esc(item.type) + "</span>"; }).join("");
-    if (full) {
-      return "<div class=\"full-flow-row\"><div class=\"flow-card action\"><span class=\"flow-card-label\">USER ACTION · " + esc(step.id) + "</span><h3>" + esc(step.action || "Action not described") + "</h3><p>" + paragraph(step.notes || "No additional conditions recorded.") + "</p></div><div class=\"flow-arrow\" aria-hidden=\"true\">→</div><div class=\"flow-card result\"><span class=\"flow-card-label\">OBSERVED RESULT</span><h3>" + esc(step.result || "Result not recorded") + "</h3><div class=\"evidence-chip-row\">" + (chips || "<span class=\"evidence-chip\">No evidence linked</span>") + "</div></div></div>";
+  if (data.format !== "rea-workbench.web-capture/v1" || typeof data.page !== "object") throw new Error(`${filename}: expected a REA Workbench report or web capture.`);
+  const pageUrl = cleanPageUrl(typeof data.page.url === "string" ? data.page.url : "");
+  const headings = Array.isArray(data.headings) ? data.headings.filter(item => item && typeof item.text === "string") : [];
+  const controls = Array.isArray(data.controls) ? data.controls.filter(item => item && typeof item === "object") : [];
+  const scripts = Array.isArray(data.scripts) ? data.scripts.filter(item => typeof item === "string").map(cleanSourcePath) : [];
+  const stylesheets = Array.isArray(data.stylesheets) ? data.stylesheets.filter(item => typeof item === "string").map(cleanSourcePath) : [];
+  const resources = Array.isArray(data.resources) ? data.resources.filter(item => item && typeof item === "object").slice(0, 1200) : [];
+  const nodes = Array.isArray(data.nodes) ? data.nodes.filter(item => item && typeof item === "object").slice(0, 2200) : [];
+  const evidence = cleanEvidence([
+    ...headings.map(item => ({category: `Heading H${item.level || "?"}`, value: item.text, source: {path: pageUrl}, basis: "rendered page state"})),
+    ...controls.map(item => ({category: "Page control", value: `${item.tag || "control"}${item.type ? ` · ${item.type}` : ""}${item.label ? ` · ${item.label}` : ""}`, source: {path: pageUrl}, basis: "rendered page state"})),
+    ...nodes.map(item => ({category: "Rendered element", value: `${item.tag || "element"}${item.role ? ` [${item.role}]` : ""}${item.id ? ` #${item.id}` : ""}${item.classes?.length ? ` .${item.classes.join(".")}` : ""}${item.label ? ` · ${item.label}` : ""} · ${item.bounds?.x ?? "?"},${item.bounds?.y ?? "?"} ${item.bounds?.width ?? "?"}×${item.bounds?.height ?? "?"}`, source: {path: pageUrl}, basis: "rendered page state"})),
+    ...resources.map(item => ({category: "Resource timing", value: `${item.type || "resource"} · ${cleanSourcePath(item.url || "unknown")}`, source: {path: pageUrl}, basis: "browser performance metadata"})),
+    ...scripts.map(path => ({category: "Script path", value: path, source: {path: pageUrl}, basis: "rendered page inventory"})),
+    ...stylesheets.map(path => ({category: "Stylesheet path", value: path, source: {path: pageUrl}, basis: "rendered page inventory"}))
+  ]);
+  const cleaned = {
+    format: data.format,
+    type: "web-capture",
+    id: idFor(data),
+    fileName: filename,
+    capturedAt: typeof data.capturedAt === "string" ? data.capturedAt : "",
+    page: {
+      url: pageUrl,
+      title: typeof data.page.title === "string" ? data.page.title : "Untitled page",
+      description: typeof data.page.description === "string" ? data.page.description : "",
+      language: typeof data.page.language === "string" ? data.page.language : "",
+      viewport: data.page.viewport && typeof data.page.viewport === "object" ? data.page.viewport : {},
+      document: data.page.document && typeof data.page.document === "object" ? data.page.document : {}
+    },
+    target: null, summary: {}, evidence, headings, controls, scripts, stylesheets, resources, nodes,
+    limitations: Array.isArray(data.limitations) ? data.limitations.filter(item => typeof item === "string").map(item => cleanText(item)).slice(0, 100) : [],
+    coverage: data.coverage && typeof data.coverage === "object" ? data.coverage : {},
+    viewportScreenshot: safeScreenshot(data.viewportScreenshot)
+  };
+  return cleaned;
+}
+
+async function importFiles(files) {
+  let imported = 0;
+  for (const file of files) {
+    if (state.captures.length >= MAX_CAPTURES) {
+      toast(`This tab holds up to ${MAX_CAPTURES} evidence files. Remove one before importing more.`);
+      break;
     }
-    return "<div class=\"flow-row\"><span class=\"step-index\">" + String(index + 1).padStart(2, "0") + "</span><div class=\"flow-body\"><div class=\"flow-step-title\"><span>" + esc(step.action || "Action not described") + "</span><small>" + esc(step.id) + "</small></div><p class=\"flow-result\">" + paragraph(step.result || "Result not recorded") + "</p>" + (chips ? "<div class=\"evidence-chip-row\">" + chips + "</div>" : "") + "</div></div>";
+    if (file.size > MAX_CAPTURE_BYTES) {
+      toast(`${file.name} is too large to import (40 MB maximum).`);
+      continue;
+    }
+    if (state.importedBytes + file.size > MAX_SESSION_BYTES) {
+      toast("This tab has reached its 100 MB evidence budget. Remove captures before importing more.");
+      break;
+    }
+    try {
+      const parsed = JSON.parse(await file.text());
+      const capture = validateCapture(parsed, file.name);
+      capture.sizeBytes = file.size;
+      state.captures.push(capture);
+      state.importedBytes += file.size;
+      imported++;
+    } catch (error) {
+      toast(error.message || `${file.name}: could not read this JSON file.`);
+    }
   }
-  function renderFinding(item) {
-    var step = item.stepId ? stepById(item.stepId) : null;
-    var source = item.source ? "<span>" + esc(item.source) + "</span>" : "";
-    return "<div class=\"finding-row\"><span class=\"type-pill " + esc(item.type) + "\">" + esc(item.type) + "</span><div class=\"finding-text\"><strong>" + esc(item.id) + " · " + esc(item.text) + "</strong>" + (item.note ? "<span>" + esc(item.note) + "</span>" : "") + (step ? "<span>Linked to " + esc(step.id) + ": " + esc(step.action) + "</span>" : "") + source + "</div></div>";
+  if (!imported) return;
+  if (!state.selected) state.selected = state.captures[state.captures.length - imported].id;
+  render();
+  toast(`Imported ${imported} evidence file${imported === 1 ? "" : "s"}.`);
+}
+
+function captureLabel(capture) {
+  if (capture.type === "analysis-report") return capture.target.kind.join(" + ") || "Static analysis";
+  try { return new URL(capture.page.url).hostname + new URL(capture.page.url).pathname; }
+  catch { return capture.page.url; }
+}
+
+function renderList() {
+  listEl.replaceChildren();
+  $("#capture-count").textContent = state.captures.length;
+  if (!state.captures.length) {
+    listEl.append(node("div", "empty-state", "Import a REA Workbench analysis report or browser capture to start."));
+    return;
   }
-  function renderEvidenceCard(item) {
-    var sourceLink = safeLink(item.source);
-    var source = sourceLink
-      ? "<a href=\"" + esc(sourceLink) + "\" target=\"_blank\" rel=\"noopener noreferrer\">" + esc(item.source) + "</a>"
-      : "<code>" + esc(item.source || "No source recorded") + "</code>";
-    var step = item.stepId ? stepById(item.stepId) : null;
-    var haystack = (item.id + " " + item.text + " " + item.source + " " + item.note + " " + (step ? step.action : "")).toLowerCase();
-    if (activeFilter !== "all" && item.type !== activeFilter) return "";
-    if (searchQuery && haystack.indexOf(searchQuery) < 0) return "";
-    return "<article class=\"evidence-card\"><div><span class=\"type-pill " + esc(item.type) + "\">" + esc(item.type) + "</span><div class=\"evidence-id\">" + esc(item.id) + "</div></div><div class=\"evidence-main\"><h3>" + esc(item.text) + "</h3>" + (item.note ? "<p>" + paragraph(item.note) + "</p>" : "") + (step ? "<p>Flow link: " + esc(step.id) + " · " + esc(step.action) + "</p>" : "") + (item.image ? "<img class=\"evidence-image\" src=\"" + item.image + "\" alt=\"Screenshot attached to " + esc(item.id) + "\">" : "") + "</div><div class=\"evidence-source\"><span>Source reference</span>" + source + "</div></article>";
+  for (const capture of state.captures) {
+    const button = node("button", `capture-item${capture.id === state.selected ? " active" : ""}`);
+    button.type = "button";
+    button.append(node("strong", "", capture.page.title || "Untitled page"));
+    button.append(node("small", "", `${captureLabel(capture)} · ${new Date(capture.capturedAt || Date.now()).toLocaleString()}`));
+    button.addEventListener("click", () => { state.selected = capture.id; render(); });
+    listEl.append(button);
   }
-  function renderEvidence() {
-    var list = state.evidence.map(renderEvidenceCard).filter(Boolean).join("");
-    el("evidenceList").innerHTML = list || "<div class=\"empty-state\">No evidence matches this filter yet.<br>Add a finding or change the search.</div>";
+}
+
+function addMetric(label, value) {
+  const metric = node("div", "metric");
+  metric.append(node("span", "", label), node("strong", "", value));
+  return metric;
+}
+
+function renderFindings(capture) {
+  const categorySelect = $("#finding-category");
+  const previousCategory = categorySelect.value;
+  const categories = [...new Set(capture.evidence.map(item => item.category))].sort((a, b) => a.localeCompare(b));
+  categorySelect.replaceChildren(new Option("All categories", ""));
+  for (const category of categories) categorySelect.add(new Option(category, category));
+  if (categories.includes(previousCategory)) categorySelect.value = previousCategory;
+  const query = $("#finding-search").value.trim().toLowerCase();
+  const selectedCategory = categorySelect.value;
+  const filtered = capture.evidence.filter(item => {
+    const haystack = `${item.category} ${item.value} ${item.source.path} ${item.source.line || ""} ${item.basis}`.toLowerCase();
+    return (!selectedCategory || item.category === selectedCategory) && (!query || haystack.includes(query));
+  });
+  const results = $("#finding-list");
+  results.replaceChildren();
+  $("#finding-count").textContent = `${filtered.length.toLocaleString()} / ${capture.evidence.length.toLocaleString()}`;
+  if (!filtered.length) {
+    results.append(node("div", "visual-note", "No evidence matches these filters."));
+    return;
   }
-  function renderReport() {
-    var evidenceMarkup = state.evidence.map(function (item) {
-      var step = item.stepId ? stepById(item.stepId) : null;
-      var sourceLink = safeLink(item.source);
-      var source = sourceLink ? "<a href=\"" + esc(sourceLink) + "\" rel=\"noopener noreferrer\">" + esc(item.source) + "</a>" : esc(item.source || "No source reference recorded");
-      return "<div class=\"report-item\"><span class=\"type-pill " + esc(item.type) + "\">" + esc(item.type) + "</span><h3>" + esc(item.id) + " · " + esc(item.text) + "</h3>" + (item.note ? "<p>" + paragraph(item.note) + "</p>" : "") + "<p><strong>Source:</strong> " + source + (step ? " · <strong>Flow:</strong> " + esc(step.id) : "") + "</p>" + (item.image ? "<img src=\"" + item.image + "\" alt=\"Screenshot attached to " + esc(item.id) + "\">" : "") + "</div>";
-    }).join("");
-    var stepsMarkup = state.steps.map(function (step, index) {
-      return "<div class=\"report-step\"><span>" + String(index + 1).padStart(2, "0") + "</span><div><strong>" + esc(step.action) + "</strong><p>" + paragraph(step.result) + "</p>" + (step.notes ? "<p>" + paragraph(step.notes) + "</p>" : "") + "</div></div>";
-    }).join("");
-    var unknowns = state.evidence.filter(function (item) { return item.type === "unknown"; });
-    var unknownMarkup = unknowns.length
-      ? "<ul>" + unknowns.map(function (item) { return "<li>" + esc(item.text) + " (" + esc(item.id) + ")</li>"; }).join("") + "</ul>"
-      : "<p>No open questions are recorded. That does not mean the investigation is complete.</p>";
-    el("reportPreview").innerHTML =
-      "<header class=\"report-header\"><div class=\"report-brand\">TRACEBOOK · INVESTIGATION REPORT</div><h1>" + esc(state.meta.title) + "</h1><div class=\"report-meta\"><span>" + esc(state.meta.target || "Target not recorded") + "</span><span>" + esc(state.meta.version || "Version not recorded") + "</span><span>" + esc(state.meta.environment || "Environment not recorded") + "</span><span>" + esc(state.meta.date) + "</span></div></header>" +
-      "<section class=\"report-section\"><h2>Scope and conditions</h2><p>" + paragraph(state.meta.scope || "No authorization or scope statement was recorded.") + "</p></section>" +
-      "<section class=\"report-section\"><h2>Feature flow</h2>" + (stepsMarkup || "<p>No flow steps recorded.</p>") + "</section>" +
-      "<section class=\"report-section\"><h2>Evidence and findings</h2>" + (evidenceMarkup || "<p>No evidence recorded.</p>") + "</section>" +
-      "<section class=\"report-section\"><h2>Open questions</h2>" + unknownMarkup + "</section>" +
-      "<p class=\"report-caution\">This report organizes supplied notes; it does not independently verify them. Observations, inferences, and unknowns are labeled separately. Confirm source permissions and remove sensitive data before sharing.</p>";
+  for (const item of filtered.slice(0, 500)) {
+    const row = node("article", "finding-row");
+    const main = node("div", "finding-main");
+    main.append(node("span", "finding-category", item.category), node("p", "", item.value));
+    const location = item.source.line ? `${item.source.path}:${item.source.line}` : item.source.path;
+    row.append(main, node("div", "finding-source", `${item.id} · ${location} · ${item.basis}`));
+    results.append(row);
   }
-  function render() {
-    fillMeta();
-    renderStats();
-    el("flowPreview").innerHTML = state.steps.slice(0, 4).map(function (step, index) { return renderStepRow(step, index, false); }).join("") || "<div class=\"empty-state\">No steps yet. Add the first action and its result.</div>";
-    el("flowFull").innerHTML = state.steps.map(function (step, index) { return renderStepRow(step, index, true); }).join("") || "<div class=\"empty-state\">No steps yet. Add the first action and its result.</div>";
-    el("findingPreview").innerHTML = state.evidence.slice(0, 4).map(renderFinding).join("") || "<div class=\"empty-state\">No findings yet. Add an observation, inference, or unknown.</div>";
-    renderEvidence();
-    renderReport();
-    refreshStepChoices();
-  }
-  function refreshStepChoices() {
-    var select = el("evidenceStep");
-    var selected = select.value;
-    select.innerHTML = "<option value=\"\">No step linked</option>" + state.steps.map(function (step) {
-      return "<option value=\"" + esc(step.id) + "\">" + esc(step.id + " · " + step.action) + "</option>";
-    }).join("");
-    if (state.steps.some(function (step) { return step.id === selected; })) select.value = selected;
-  }
-  function switchView(name) {
-    document.querySelectorAll("[data-view-panel]").forEach(function (view) { view.classList.toggle("active", view.getAttribute("data-view-panel") === name); });
-    document.querySelectorAll(".nav-item").forEach(function (button) { button.classList.toggle("active", button.getAttribute("data-view") === name); });
-    if (name === "report") renderReport();
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
-  function openDialog(id) { el(id).showModal(); }
-  function addStep(action, result, notes) {
-    state.steps.push({ id: nextId("S", state.steps), action: action, result: result, notes: notes });
-    scheduleSave();
-    render();
-    showToast("Step added to the flow.");
-  }
-  function addEvidence(item) {
-    item.id = nextId("E", state.evidence);
-    state.evidence.push(item);
-    scheduleSave();
-    render();
-    showToast("Evidence saved locally.");
-  }
-  function downloadFile(name, contents, type) {
-    var blob = new Blob([contents], { type: type });
-    var url = URL.createObjectURL(blob);
-    var anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = name;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-  }
-  function slug() {
-    return (state.meta.title || "tracebook-case").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "tracebook-case";
-  }
-  function markdownReport() {
-    var lines = ["# " + state.meta.title, "", "**Target:** " + (state.meta.target || "Not recorded") + "  ", "**Version:** " + (state.meta.version || "Not recorded") + "  ", "**Environment:** " + (state.meta.environment || "Not recorded") + "  ", "**Date:** " + state.meta.date, "", "## Scope and conditions", "", state.meta.scope || "No scope statement recorded.", "", "## Feature flow", ""];
-    if (!state.steps.length) lines.push("No flow steps recorded.", "");
-    state.steps.forEach(function (step, index) {
-      lines.push((index + 1) + ". **" + step.action + "** — " + step.result);
-      if (step.notes) lines.push("   - Notes: " + step.notes);
-      lines.push("");
-    });
-    lines.push("## Evidence and findings", "");
-    if (!state.evidence.length) lines.push("No evidence recorded.", "");
-    state.evidence.forEach(function (item) {
-      lines.push("### " + item.id + " · " + item.type.toUpperCase(), "", item.text, "");
-      if (item.note) lines.push(item.note, "");
-      lines.push("Source: " + (item.source || "Not recorded") + (item.stepId ? " · Flow step: " + item.stepId : ""));
-      if (item.image) lines.push("", "Screenshot attached to the JSON or HTML case export; it is not embedded in this Markdown file.");
-      lines.push("");
-    });
-    lines.push("## Open questions", "");
-    var unknowns = state.evidence.filter(function (item) { return item.type === "unknown"; });
-    if (!unknowns.length) lines.push("No open questions recorded. This does not prove the investigation is complete.");
-    else unknowns.forEach(function (item) { lines.push("- " + item.text + " (" + item.id + ")"); });
-    lines.push("", "---", "", "This report organizes supplied notes and does not independently verify them. Remove sensitive material and confirm permissions before sharing.", "");
-    return lines.join("\n");
-  }
-  function exportHtml() {
-    renderReport();
-    var content = el("reportPreview").innerHTML;
-    var styles = "body{font-family:Arial,sans-serif;color:#17231f;background:#f4f3ee;margin:0;padding:32px}.report{max-width:850px;margin:auto;background:#fffefa;border:1px solid #e8e7df;border-radius:12px;padding:48px}.report-header{border-bottom:1px solid #e8e7df;padding-bottom:20px;margin-bottom:20px}.report-brand{color:#6e8d61;font-size:10px;letter-spacing:.14em;font-weight:800}.report h1{font-size:36px;letter-spacing:-.05em;margin:10px 0}.report-meta{display:flex;flex-wrap:wrap;gap:8px 16px;color:#87918a;font-size:12px}.report-section{margin:22px 0}.report-section h2{font-size:16px;padding-bottom:8px;border-bottom:1px solid #eeede7}.report-section p,.report-section li{color:#59675e;font-size:13px;line-height:1.7}.report-step{display:grid;grid-template-columns:28px 1fr;gap:10px;margin:12px 0}.report-step>span{background:#eef4e8;color:#587455;border-radius:7px;padding:6px}.report-step strong{font-size:13px}.report-item{padding:12px 0;border-bottom:1px solid #f0efe9}.report-item img{display:block;max-width:100%;max-height:420px;margin:10px 0;border:1px solid #e8e7df;border-radius:7px}.type-pill{display:inline-block;padding:5px 8px;border-radius:5px;font-size:10px;text-transform:uppercase;font-weight:bold}.observed{background:#eff8e6;color:#48734e}.inference{background:#eef2ff;color:#5c70bb}.unknown{background:#fff5e8;color:#9a6a2e}.report-caution{padding:12px;border-left:3px solid #b0c796;background:#f4f7ee;color:#697869;font-size:12px;line-height:1.6}@media print{body{padding:0;background:#fff}.report{border:0;border-radius:0;padding:0}}";
-    var html = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>" + esc(state.meta.title) + " — Tracebook report</title><style>" + styles + "</style></head><body><main class=\"report\">" + content + "</main></body></html>";
-    downloadFile(slug() + "-report.html", html, "text/html;charset=utf-8");
-    showToast("Standalone HTML report exported.");
-  }
-  function doExport(kind) {
-    if (kind === "json") {
-      downloadFile(slug() + ".tracebook.json", JSON.stringify(state, null, 2), "application/json;charset=utf-8");
-      showToast("Portable case file exported.");
-    } else if (kind === "markdown") {
-      downloadFile(slug() + ".md", markdownReport(), "text/markdown;charset=utf-8");
-      showToast("Markdown report exported.");
-    } else if (kind === "html") exportHtml();
-  }
-  function compressImage(file) {
-    return new Promise(function (resolve, reject) {
-      if (!file || !file.type.startsWith("image/")) { resolve(""); return; }
-      var reader = new FileReader();
-      reader.onerror = function () { reject(new Error("Could not read that image.")); };
-      reader.onload = function () {
-        var image = new Image();
-        image.onerror = function () { reject(new Error("Could not decode that image.")); };
-        image.onload = function () {
-          var scale = Math.min(1, 1200 / Math.max(image.naturalWidth, image.naturalHeight));
-          var canvas = document.createElement("canvas");
-          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-          canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL("image/jpeg", .76));
-        };
-        image.src = reader.result;
-      };
-      reader.readAsDataURL(file);
-    });
-  }
-  function resetNewCase() {
-    if (!window.confirm("Start a new blank case? Export the current case first if you want to keep it.")) return;
-    state = { schemaVersion: 1, meta: { title: "Untitled feature investigation", target: "", version: "", environment: "", date: today, scope: "" }, steps: [], evidence: [] };
-    scheduleSave();
-    render();
-    switchView("overview");
-    showToast("New case started.");
+  if (filtered.length > 500) results.append(node("div", "visual-note", `Showing the first 500 findings. Narrow the search to inspect the rest.`));
+}
+
+function renderDetail(capture) {
+  $("#detail-title").textContent = capture.page.title || "Untitled page";
+  const urlLink = $("#detail-url");
+  urlLink.textContent = capture.type === "analysis-report" ? `Target types: ${capture.target.kind.join(", ") || "unknown"}` : capture.page.url;
+  if (capture.type === "analysis-report") urlLink.removeAttribute("href");
+  else {
+    try {
+      const url = new URL(capture.page.url);
+      if (url.protocol === "https:" || url.protocol === "http:") urlLink.href = url.href;
+      else urlLink.removeAttribute("href");
+    } catch { urlLink.removeAttribute("href"); }
   }
 
-  document.querySelectorAll(".nav-item").forEach(function (button) {
-    button.addEventListener("click", function () { switchView(button.getAttribute("data-view")); });
+  const metrics = $("#summary-grid");
+  metrics.replaceChildren();
+  const viewport = capture.page.viewport || {};
+  const documentSize = capture.page.document || {};
+  if (capture.type === "analysis-report") {
+    metrics.append(
+      addMetric("FILES SCANNED", Number(capture.summary.filesScanned || 0).toLocaleString()),
+      addMetric("EVIDENCE ITEMS", capture.evidence.length.toLocaleString()),
+      addMetric("BYTES READ", Number(capture.summary.bytesRead || 0).toLocaleString()),
+      addMetric("TARGET TYPES", capture.target.kind.length.toLocaleString())
+    );
+  } else {
+    metrics.append(
+      addMetric("VIEWPORT", viewport.width && viewport.height ? `${viewport.width} × ${viewport.height}` : "Unknown"),
+      addMetric("DOCUMENT HEIGHT", documentSize.height ? `${documentSize.height}px` : "Unknown"),
+      addMetric("RENDERED ELEMENTS", capture.nodes.length.toLocaleString()),
+      addMetric("RESOURCE PATHS", capture.resources.length.toLocaleString())
+    );
+  }
+
+  const outline = $("#outline-list");
+  outline.replaceChildren();
+  $("#outline-count").textContent = `${capture.headings.length} headings`;
+  if (!capture.headings.length) outline.append(node("div", "visual-note", capture.type === "analysis-report" ? "Static source analysis does not include rendered page headings." : "No visible headings were recorded. Check the label option in REA Capture."));
+  for (const heading of capture.headings) {
+    const row = node("div", "outline-row");
+    row.append(node("span", "outline-level", `H${heading.level || "?"}`), node("strong", "", `heading`), node("span", "", heading.text));
+    outline.append(row);
+  }
+
+  const controls = $("#control-list");
+  controls.replaceChildren();
+  $("#control-count").textContent = `${capture.controls.length} observed`;
+  if (!capture.controls.length) controls.append(node("div", "visual-note", capture.type === "analysis-report" ? "Static source analysis does not establish which controls appear at runtime." : "No control labels were recorded."));
+  for (const control of capture.controls) {
+    const token = node("div", "token");
+    token.append(node("b", "", `${control.tag || "control"}${control.type ? ` · ${control.type}` : ""}`));
+    if (control.label) token.append(document.createTextNode(` ${control.label}`));
+    controls.append(token);
+  }
+
+  const shotPanel = $("#screenshot-panel");
+  shotPanel.replaceChildren();
+  const screenshot = safeScreenshot(capture.viewportScreenshot);
+  const width = Number(viewport.width) || 0;
+  const height = Number(viewport.height) || 0;
+  $("#shot-dimensions").textContent = width && height ? `${width} × ${height}` : "Viewport";
+  if (screenshot) {
+    const img = document.createElement("img");
+    img.alt = "Captured visible viewport";
+    img.src = screenshot;
+    shotPanel.append(img);
+  } else shotPanel.append(node("div", "screenshot-placeholder", capture.type === "analysis-report" ? "Source analysis reports do not contain screenshots." : "This capture has no screenshot. Enable screenshot capture in REA Capture to include one."));
+
+  const assets = $("#asset-list");
+  assets.replaceChildren();
+  const combined = [
+    ...capture.scripts.map(path => ({kind: "script", path})),
+    ...capture.stylesheets.map(path => ({kind: "style", path}))
+  ];
+  $("#asset-count").textContent = `${combined.length} paths`;
+  if (!combined.length) assets.append(node("div", "visual-note", "No script or stylesheet paths were recorded."));
+  for (const item of combined.slice(0, 200)) assets.append(node("div", "path-row", `[${item.kind}] ${item.path}`));
+  if (combined.length > 200) assets.append(node("div", "limit-item", `Showing 200 of ${combined.length} script and stylesheet paths.`));
+
+  const limits = $("#limitations");
+  limits.replaceChildren();
+  const omitted = Number(capture.coverage?.visibleElementsOmitted) || 0;
+  const allLimits = [...capture.limitations];
+  if (omitted) allLimits.push(`${omitted.toLocaleString()} rendered elements exceeded the per-capture limit and were omitted.`);
+  if (capture.coverage?.elementScanLimitReached) allLimits.push("REA Capture stopped walking the DOM at its safety limit; additional rendered elements may be missing.");
+  if (!allLimits.length) allLimits.push("This capture does not contain additional limitations.");
+  for (const item of allLimits) limits.append(node("div", "limit-item", item));
+  renderFindings(capture);
+}
+
+function visualCard(title, imageData) {
+  const card = node("div", "visual-card");
+  card.append(node("h4", "", title));
+  if (imageData) {
+    const image = document.createElement("img");
+    image.alt = `${title} viewport screenshot`;
+    image.src = imageData;
+    card.append(image);
+  } else card.append(node("div", "screenshot-placeholder", "No screenshot in this capture."));
+  return card;
+}
+
+function multiset(items) {
+  const counts = new Map();
+  for (const item of items) counts.set(item, (counts.get(item) || 0) + 1);
+  return counts;
+}
+
+function diffArrays(beforeItems, afterItems) {
+  const before = multiset(beforeItems);
+  const after = multiset(afterItems);
+  const removed = [];
+  const added = [];
+  for (const [key, count] of before) for (let n = after.get(key) || 0; n < count; n++) removed.push(key);
+  for (const [key, count] of after) for (let n = before.get(key) || 0; n < count; n++) added.push(key);
+  return {removed, added};
+}
+
+function headingKeys(capture) { return capture.headings.map(item => `H${item.level}: ${item.text.trim()}`); }
+function controlKeys(capture) { return capture.controls.map(item => `${item.tag || "control"}${item.type ? ` · ${item.type}` : ""}${item.label ? ` · ${item.label.trim()}` : ""}`); }
+function resourceKeys(capture) { return capture.resources.map(item => `${item.type || "resource"} · ${item.url || "unknown path"}`); }
+function nodeKeys(capture) {
+  return capture.nodes.map(item => item.testId ? `[test:${item.testId}] ${item.tag}` : item.id ? `#${item.id} ${item.tag}` : `${item.tag}${item.role ? `[${item.role}]` : ""}.${(item.classes || []).slice(0, 2).join(".")}`);
+}
+function evidenceKeys(capture) {
+  return capture.evidence.map(item => `${item.category} · ${item.value} [${item.source.path}${item.source.line ? `:${item.source.line}` : ""}]`);
+}
+
+function renderDiffSection(parent, title, result) {
+  const card = node("section", "diff-card");
+  card.append(node("h3", "", title));
+  const total = result.added.length + result.removed.length;
+  if (!total) card.append(node("div", "diff-line", "No difference recorded in this inventory."));
+  const maxLines = 12;
+  for (const item of result.added.slice(0, maxLines)) {
+    const line = node("div", "diff-line");
+    line.append(node("span", "added", "+ "), document.createTextNode(item));
+    card.append(line);
+  }
+  for (const item of result.removed.slice(0, maxLines)) {
+    const line = node("div", "diff-line");
+    line.append(node("span", "removed", "− "), document.createTextNode(item));
+    card.append(line);
+  }
+  if (total > maxLines * 2) card.append(node("div", "diff-line", `Showing a sample of ${total} differences.`));
+  parent.append(card);
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Screenshot could not be decoded."));
+    image.src = src;
   });
-  document.querySelectorAll("[data-open-view]").forEach(function (button) {
-    button.addEventListener("click", function () { switchView(button.getAttribute("data-open-view")); });
-  });
-  document.querySelectorAll("[data-export]").forEach(function (button) {
-    button.addEventListener("click", function () { doExport(button.getAttribute("data-export")); });
-  });
-  ["caseTitle", "caseTarget", "caseVersion", "caseEnvironment", "caseDateInput", "caseScope"].forEach(function (id) {
-    el(id).addEventListener("input", updateMetaFromForm);
-    el(id).addEventListener("change", updateMetaFromForm);
-  });
-  el("addEvidenceButton").addEventListener("click", function () { refreshStepChoices(); openDialog("evidenceDialog"); });
-  el("addEvidenceButtonPage").addEventListener("click", function () { refreshStepChoices(); openDialog("evidenceDialog"); });
-  el("addStepButton").addEventListener("click", function () { openDialog("stepDialog"); });
-  el("addStepButtonFlow").addEventListener("click", function () { openDialog("stepDialog"); });
-  el("newCaseButton").addEventListener("click", resetNewCase);
-  el("aboutButton").addEventListener("click", function () { openDialog("aboutDialog"); });
-  el("editScopeButton").addEventListener("click", function () { el("caseScope").focus(); });
-  el("exportButton").addEventListener("click", function () { doExport("html"); });
-  el("printButton").addEventListener("click", function () { switchView("report"); window.setTimeout(function () { window.print(); }, 180); });
-  el("evidenceSearch").addEventListener("input", function (event) { searchQuery = event.target.value.toLowerCase().trim(); renderEvidence(); });
-  document.querySelectorAll(".filter-tab").forEach(function (button) {
-    button.addEventListener("click", function () {
-      activeFilter = button.getAttribute("data-filter");
-      document.querySelectorAll(".filter-tab").forEach(function (tab) { tab.classList.toggle("active", tab === button); });
-      renderEvidence();
-    });
-  });
-  el("saveStep").addEventListener("click", function (event) {
-    event.preventDefault();
-    var action = el("stepAction").value.trim();
-    var result = el("stepResult").value.trim();
-    if (!action || !result) return;
-    addStep(action, result, el("stepNotes").value.trim());
-    el("stepForm").reset();
-    el("stepDialog").close();
-  });
-  el("saveEvidence").addEventListener("click", async function (event) {
-    event.preventDefault();
-    var text = el("evidenceText").value.trim();
-    if (!text) return;
-    var button = el("saveEvidence");
-    button.disabled = true;
-    button.textContent = "Saving…";
-    try {
-      var image = await compressImage(el("evidenceImage").files[0]);
-      addEvidence({
-        type: el("evidenceType").value,
-        text: text,
-        source: el("evidenceSource").value.trim(),
-        note: el("evidenceNote").value.trim(),
-        stepId: el("evidenceStep").value,
-        image: image
-      });
-      el("evidenceForm").reset();
-      el("evidenceDialog").close();
-    } catch (err) {
-      showToast(err.message || "Could not attach that image.");
-    } finally {
-      button.disabled = false;
-      button.textContent = "Save evidence";
+}
+
+async function renderPixelDiff(beforeCapture, afterCapture, host, generation) {
+  const beforeSrc = safeScreenshot(beforeCapture.viewportScreenshot);
+  const afterSrc = safeScreenshot(afterCapture.viewportScreenshot);
+  if (!beforeSrc || !afterSrc) {
+    host.append(node("div", "visual-note", "Pixel comparison needs screenshots in both captures. You can still compare the recorded page inventories below."));
+    return;
+  }
+  try {
+    const [before, after] = await Promise.all([loadImage(beforeSrc), loadImage(afterSrc)]);
+    if (generation !== state.diffGeneration) return;
+    if (before.naturalWidth !== after.naturalWidth || before.naturalHeight !== after.naturalHeight) {
+      host.append(node("div", "visual-note", `The screenshots have different pixel dimensions (${before.naturalWidth} × ${before.naturalHeight} and ${after.naturalWidth} × ${after.naturalHeight}). Compare them side by side; pixel diff is skipped to avoid a misleading result.`));
+      return;
     }
-  });
-  el("importButton").addEventListener("click", function () { el("importFile").click(); });
-  el("importFile").addEventListener("change", async function () {
-    var file = el("importFile").files[0];
-    if (!file) return;
-    try {
-      var imported = normalizeCase(JSON.parse(await file.text()));
-      if (!window.confirm("Replace the case currently open in this browser with “" + imported.meta.title + "”? Export the current case first if you need a backup.")) return;
-      state = imported;
-      scheduleSave();
-      render();
-      switchView("overview");
-      showToast("Case imported.");
-    } catch (err) {
-      showToast("That file is not a valid Tracebook case.");
-    } finally { el("importFile").value = ""; }
-  });
-  el("workspaceMenu").addEventListener("click", function () {
-    if (window.confirm("Load the fictional sample case? Export your current case first if you want to keep it.")) {
-      state = clone(demoCase);
-      scheduleSave();
-      render();
-      switchView("overview");
-      showToast("Fictional sample loaded.");
+    const scale = Math.min(1, Math.sqrt(2400000 / (before.naturalWidth * before.naturalHeight)));
+    const width = Math.max(1, Math.round(before.naturalWidth * scale));
+    const height = Math.max(1, Math.round(before.naturalHeight * scale));
+    const firstCanvas = document.createElement("canvas");
+    const secondCanvas = document.createElement("canvas");
+    firstCanvas.width = secondCanvas.width = width;
+    firstCanvas.height = secondCanvas.height = height;
+    const firstContext = firstCanvas.getContext("2d", {willReadFrequently: true});
+    const secondContext = secondCanvas.getContext("2d", {willReadFrequently: true});
+    firstContext.drawImage(before, 0, 0, width, height);
+    secondContext.drawImage(after, 0, 0, width, height);
+    const firstPixels = firstContext.getImageData(0, 0, width, height).data;
+    const secondPixels = secondContext.getImageData(0, 0, width, height).data;
+    const output = document.createElement("canvas");
+    output.width = width;
+    output.height = height;
+    const outputContext = output.getContext("2d");
+    const diffPixels = outputContext.createImageData(width, height);
+    let changed = 0;
+    for (let i = 0; i < firstPixels.length; i += 4) {
+      const distance = Math.abs(firstPixels[i] - secondPixels[i]) + Math.abs(firstPixels[i + 1] - secondPixels[i + 1]) + Math.abs(firstPixels[i + 2] - secondPixels[i + 2]);
+      if (distance > 72) {
+        changed++;
+        diffPixels.data[i] = 230;
+        diffPixels.data[i + 1] = 52;
+        diffPixels.data[i + 2] = 89;
+        diffPixels.data[i + 3] = 210;
+      } else {
+        const gray = Math.round((firstPixels[i] + firstPixels[i + 1] + firstPixels[i + 2]) / 3);
+        diffPixels.data[i] = diffPixels.data[i + 1] = diffPixels.data[i + 2] = gray;
+        diffPixels.data[i + 3] = 80;
+      }
     }
-  });
+    outputContext.putImageData(diffPixels, 0, 0);
+    const card = node("div", "visual-card");
+    card.append(node("h4", "", `Pixel overlay · ${((changed / (width * height)) * 100).toFixed(1)}% changed above threshold`), output);
+    host.append(card);
+    if (scale < 1) host.append(node("div", "visual-note", `Pixel comparison was downsampled to ${width} × ${height} to keep processing local and bounded. This is a visual hint, not a semantic judgment.`));
+  } catch (error) {
+    if (generation === state.diffGeneration) host.append(node("div", "visual-note", error.message));
+  }
+}
+
+function renderCompareSelectors() {
+  const beforeSelect = $("#before-select");
+  const afterSelect = $("#after-select");
+  const priorBefore = beforeSelect.value;
+  const priorAfter = afterSelect.value;
+  beforeSelect.replaceChildren();
+  afterSelect.replaceChildren();
+  for (const capture of state.captures) {
+    const label = `${capture.page.title || "Untitled"} — ${captureLabel(capture)}`;
+    const beforeOption = new Option(label, capture.id);
+    const afterOption = new Option(label, capture.id);
+    beforeSelect.add(beforeOption);
+    afterSelect.add(afterOption);
+  }
+  beforeSelect.value = state.captures.some(capture => capture.id === priorBefore) ? priorBefore : state.captures[0].id;
+  afterSelect.value = state.captures.some(capture => capture.id === priorAfter) ? priorAfter : state.captures[1].id;
+}
+
+function renderCompare() {
+  const generation = ++state.diffGeneration;
+  const before = state.captures.find(capture => capture.id === $("#before-select").value) || state.captures[0];
+  const after = state.captures.find(capture => capture.id === $("#after-select").value) || state.captures[1];
+  if (!before || !after) return;
+  const visual = $("#visual-diff");
+  visual.replaceChildren();
+  visual.append(visualCard(`Before · ${before.page.viewport?.width || "?"} × ${before.page.viewport?.height || "?"}`, safeScreenshot(before.viewportScreenshot)));
+  visual.append(visualCard(`After · ${after.page.viewport?.width || "?"} × ${after.page.viewport?.height || "?"}`, safeScreenshot(after.viewportScreenshot)));
+  void renderPixelDiff(before, after, visual, generation);
+
+  const diff = $("#diff-results");
+  diff.replaceChildren();
+  if (before.type === "web-capture" || after.type === "web-capture") {
+    renderDiffSection(diff, "Visible headings", diffArrays(headingKeys(before), headingKeys(after)));
+    renderDiffSection(diff, "Controls and labels", diffArrays(controlKeys(before), controlKeys(after)));
+    renderDiffSection(diff, "Observed resource paths", diffArrays(resourceKeys(before), resourceKeys(after)));
+    renderDiffSection(diff, "Captured element signatures", diffArrays(nodeKeys(before), nodeKeys(after)));
+  }
+  renderDiffSection(diff, "Source-linked evidence", diffArrays(evidenceKeys(before), evidenceKeys(after)));
+  const omissions = [before, after].map(capture => Number(capture.coverage?.visibleElementsOmitted) || 0);
+  const scanTruncated = [before, after].some(capture => capture.coverage?.elementScanLimitReached);
+  const hasLimits = [before, after].some(capture => capture.limitations.length > 0);
+  const note = omissions.some(Boolean) || scanTruncated
+    ? `Some visible elements exceeded capture limits (${omissions[0]} known omitted before, ${omissions[1]} known omitted after${scanTruncated ? "; at least one DOM scan also stopped at its safety limit" : ""}). Missing entries cannot be treated as proof that an element was removed.`
+    : hasLimits
+      ? "One or both evidence files report coverage limits. Read their limits before treating a missing finding as proof that behavior or a source pattern is absent."
+      : "Inventory differences only describe recorded items. A missing item is not proof of a site-wide or server-side change.";
+  diff.append(node("div", "visual-note", note));
+  $("#brief-panel").hidden = true;
+}
+
+function inferLayout(capture) {
+  if (capture.type !== "web-capture") return "No rendered-page style evidence is available in this static source report.";
+  const counts = {flex: 0, grid: 0};
+  for (const entry of capture.nodes) {
+    const layout = entry.style?.layout;
+    if (layout === "flex" || layout === "inline-flex") counts.flex++;
+    if (layout === "grid" || layout === "inline-grid") counts.grid++;
+  }
+  return `Recorded computed styles show ${counts.flex} visible flex containers and ${counts.grid} visible grid containers in this capture. This is a page-state observation, not a complete component or framework inventory.`;
+}
+
+function buildBrief(before, after) {
+  const findings = diffArrays(evidenceKeys(before), evidenceKeys(after));
+  const evidenceLines = (capture, label) => [
+    `### ${label} · ${capture.type === "analysis-report" ? "static source report" : "rendered browser capture"}`,
+    ...(capture.evidence.length ? capture.evidence.slice(0, 80).map(item => `- **${markdownInline(item.category)}** · Evidence ${markdownInline(item.id)}: ${markdownInline(item.value)} — ${markdownInline(item.source.path)}${item.source.line ? `:${item.source.line}` : ""} (${markdownInline(item.basis)})`) : [`- No findings recorded.`]),
+    ...(capture.evidence.length > 80 ? [`- ${capture.evidence.length - 80} more findings remain in the imported evidence file.`] : [])
+  ];
+  const types = capture => capture.type === "analysis-report" ? capture.target.kind.join(", ") || "unknown target" : "web page";
+  const sourceCoverage = capture => Object.entries(capture.summary.fileTypes || {}).map(([name, count]) => `${markdownInline(name)} ${count}`).join(", ") || "file type inventory unavailable";
+  const limits = [...new Set([...before.limitations, ...after.limitations])];
+  const webSection = before.type === "web-capture" || after.type === "web-capture";
+  const lines = [
+    `# REA evidence-led implementation brief`,
+    ``,
+    `## Scope`,
+    `Use the two supplied REA evidence files to plan a lawful reconstruction or improvement. Treat source-backed observations as evidence, static route strings as candidates, and unobserved behavior as an open question. Use original or licensed assets.`,
+    ``,
+    `## Evidence inputs`,
+    `- Before: **${markdownInline(before.page.title)}** · ${markdownInline(types(before))} · ${markdownInline(before.fileName)} · ${markdownInline(before.capturedAt || "timestamp unavailable")}`,
+    `- After: **${markdownInline(after.page.title)}** · ${markdownInline(types(after))} · ${markdownInline(after.fileName)} · ${markdownInline(after.capturedAt || "timestamp unavailable")}`,
+    `- ${before.evidence.length} findings before; ${after.evidence.length} after.`,
+    ...(before.type === "analysis-report" ? [`- Before scan summary: ${before.summary.filesScanned} files, ${before.summary.bytesRead} bytes read; file types: ${sourceCoverage(before)}.`] : [`- Before viewport: ${before.page.viewport?.width || "?"} × ${before.page.viewport?.height || "?"}; document height ${before.page.document?.height || "?"} px.`]),
+    ...(after.type === "analysis-report" ? [`- After scan summary: ${after.summary.filesScanned} files, ${after.summary.bytesRead} bytes read; file types: ${sourceCoverage(after)}.`] : [`- After viewport: ${after.page.viewport?.width || "?"} × ${after.page.viewport?.height || "?"}; document height ${after.page.document?.height || "?"} px.`]),
+    ``,
+    `## Findings with source references`,
+    ...evidenceLines(before, "Before"),
+    ...evidenceLines(after, "After"),
+    ``,
+    `## Recorded differences`,
+    ...(findings.added.length ? findings.added.slice(0, 100).map(item => `- Added after: ${markdownInline(item)}`) : []),
+    ...(findings.removed.length ? findings.removed.slice(0, 100).map(item => `- Not recorded after: ${markdownInline(item)}`) : []),
+    ...(!findings.added.length && !findings.removed.length ? [`- No difference in the recorded evidence inventory.`] : []),
+    ``,
+    `## Interpretation`,
+    `- ${inferLayout(after)}`,
+    ``,
+    `## Unknowns and limits`,
+    ...limits.map(item => `- ${markdownInline(item)}`),
+    `- These inputs do not establish hidden server behavior, private prompts, or behavior in pages and states that were not inspected.`,
+    ...(webSection ? [`- Browser resource timing is not a full request/response log. Pixel differences mark changed colors; they do not explain why a page changed.`] : []),
+    `- Check the coverage fields before interpreting a missing finding as evidence that behavior or a source pattern is absent.`,
+    ``,
+    `## Next implementation steps`,
+    `1. Map each requested feature to the evidence IDs and source locations above.`,
+    `2. Implement only behavior supported by the observed evidence; list assumptions separately.`,
+    `3. Capture or analyze the updated version and compare a fresh report.`,
+    ``,
+    `## Evidence files`,
+    `- Before: ${markdownInline(before.fileName)}`,
+    `- After: ${markdownInline(after.fileName)}`
+  ];
+  return lines.join("\n");
+}
+
+function render() {
+  renderList();
+  const selected = state.captures.find(capture => capture.id === state.selected);
+  $("#welcome-panel").hidden = Boolean(selected);
+  $("#detail-panel").hidden = !selected;
+  $("#compare-panel").hidden = state.captures.length < 2;
+  if (selected) renderDetail(selected);
+  if (state.captures.length >= 2) {
+    renderCompareSelectors();
+    renderCompare();
+  }
+}
+
+fileInput.addEventListener("change", event => {
+  void importFiles(Array.from(event.target.files || []));
+  event.target.value = "";
+});
+
+$("#dropzone").addEventListener("dragover", event => { event.preventDefault(); event.currentTarget.classList.add("drag"); });
+$("#dropzone").addEventListener("dragleave", event => event.currentTarget.classList.remove("drag"));
+$("#dropzone").addEventListener("drop", event => {
+  event.preventDefault();
+  event.currentTarget.classList.remove("drag");
+  void importFiles(Array.from(event.dataTransfer.files || []));
+});
+
+$("#remove-button").addEventListener("click", () => {
+  const removed = state.captures.find(capture => capture.id === state.selected);
+  state.importedBytes = Math.max(0, state.importedBytes - (removed?.sizeBytes || 0));
+  state.captures = state.captures.filter(capture => capture.id !== state.selected);
+  state.diffGeneration++;
+  state.selected = state.captures[0]?.id || null;
   render();
-})();
+});
+
+$("#before-select").addEventListener("change", renderCompare);
+$("#after-select").addEventListener("change", renderCompare);
+$("#brief-button").addEventListener("click", () => {
+  const before = state.captures.find(capture => capture.id === $("#before-select").value);
+  const after = state.captures.find(capture => capture.id === $("#after-select").value);
+  if (!before || !after) return;
+  $("#brief-output").value = buildBrief(before, after);
+  $("#brief-panel").hidden = false;
+  $("#brief-panel").scrollIntoView({behavior: "smooth", block: "start"});
+});
+
+$("#copy-brief").addEventListener("click", async () => {
+  const field = $("#brief-output");
+  try {
+    await navigator.clipboard.writeText(field.value);
+  } catch {
+    field.focus(); field.select(); document.execCommand("copy");
+  }
+  toast("Brief copied to clipboard.");
+});
+
+$("#download-brief").addEventListener("click", () => {
+  const blob = new Blob([$("#brief-output").value], {type: "text/markdown;charset=utf-8"});
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "rea-rebuild-studio-brief.md";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+});
+
+$("#sample-button").addEventListener("click", () => {
+  if (state.captures.length + 2 > MAX_CAPTURES) {
+    toast(`Remove captures to keep this tab within the ${MAX_CAPTURES}-file limit.`);
+    return;
+  }
+  const sample = (title, capturedAt, viewport, buttonLabel, heading, color, url) => ({
+    format: "rea-workbench.web-capture/v1", capturedAt, page: {url, title, language: "en", viewport: {width: viewport, height: 900}, document: {width: viewport, height: 1340}},
+    headings: [{level: 1, text: heading}, {level: 2, text: "Build a calmer workday"}],
+    controls: [{tag: "button", type: "button", label: buttonLabel}, {tag: "a", label: "See how it works"}],
+    scripts: ["https://demo.example/app.js"], stylesheets: ["https://demo.example/styles.css"], resources: [{type: "script", url: "https://demo.example/app.js"}],
+    nodes: [{tag: "main", role: "main", classes: ["page"], style: {layout: "grid", background: color}}, {tag: "button", role: "button", classes: ["cta"], style: {layout: "flex"}}],
+    coverage: {visibleElementsObserved: 2, visibleElementsOmitted: 0},
+    limitations: ["Fictional sample data. Replace it with captures from a page you are allowed to inspect."]
+  });
+  const first = validateCapture(sample("Northstar · Home", "2026-12-06T10:00:00.000Z", 1280, "Start free", "Make room for your best work", "rgb(247, 248, 252)", "https://demo.example/home"), "sample-before.rea-workbench.json");
+  const second = validateCapture(sample("Northstar · Home", "2026-12-06T10:10:00.000Z", 1280, "Create your workspace", "Make space for your best work", "rgb(244, 246, 251)", "https://demo.example/home"), "sample-after.rea-workbench.json");
+  state.captures.push(first, second);
+  state.selected = first.id;
+  render();
+  toast("Loaded fictional sample evidence.");
+});
+
+$("#finding-search").addEventListener("input", () => {
+  const capture = state.captures.find(item => item.id === state.selected);
+  if (capture) renderFindings(capture);
+});
+$("#finding-category").addEventListener("change", () => {
+  const capture = state.captures.find(item => item.id === state.selected);
+  if (capture) renderFindings(capture);
+});
+
+render();
