@@ -3,432 +3,68 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f3ee">
-  <meta name="description" content="A local-first evidence notebook for software feature teardowns.">
-  <title>Tracebook — Evidence-led software teardowns</title>
+  <meta name="theme-color" content="#f4f6fb">
+  <meta name="description" content="Review, search and compare local reverse-engineering evidence, then create a source-linked implementation brief.">
+  <title>REA Rebuild Studio — Evidence Workbench</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div class="app-shell">
-    <aside class="sidebar" aria-label="Workspace navigation">
-      <a class="brand" href="#" aria-label="Tracebook home">
-        <span class="brand-mark" aria-hidden="true">T<span>↗</span></span>
-        <span>tracebook</span>
-      </a>
-      <div class="workspace-label">WORKSPACE</div>
-      <button class="case-switcher" id="caseSwitcher" type="button">
-        <span class="case-avatar">TB</span>
-        <span class="case-switch-copy"><strong>My investigations</strong><small>Local workspace</small></span>
-        <span class="chevron">⌄</span>
-      </button>
-      <div class="nav-label">CASE FILE</div>
-      <nav class="side-nav" id="sideNav">
-        <button class="nav-item active" data-view="overview"><span class="nav-icon">◫</span>Overview</button>
-        <button class="nav-item" data-view="flow"><span class="nav-icon">↳</span>Feature flow<span class="nav-count" id="stepCount">03</span></button>
-        <button class="nav-item" data-view="evidence"><span class="nav-icon">⌕</span>Evidence<span class="nav-count" id="evidenceCount">06</span></button>
-        <button class="nav-item" data-view="report"><span class="nav-icon">▤</span>Report</button>
-      </nav>
-      <div class="sidebar-bottom">
-        <div class="privacy-card">
-          <span class="privacy-icon">◉</span>
-          <div><strong>Your notes stay here</strong><p>Saved in this browser. Nothing is uploaded.</p></div>
-        </div>
-        <button class="help-link" id="aboutButton" type="button"><span>ⓘ</span> About Tracebook</button>
-        <div class="user-chip">
-          <span class="user-avatar">DA</span>
-          <span><strong>Investigator</strong><small>Personal workspace</small></span>
-          <button id="workspaceMenu" class="icon-button" type="button" aria-label="Workspace actions">•••</button>
-        </div>
+  <header class="topbar">
+    <a class="brand" href="#top"><span class="mark">R</span><span>REA Rebuild Studio<small>evidence workbench</small></span></a>
+    <div class="local-tag"><span></span>Runs locally in this browser</div>
+  </header>
+  <main id="top">
+    <section class="hero">
+      <div class="eyebrow">FROM INVESTIGATION TO IMPLEMENTATION</div>
+      <h1>Turn evidence into a <em>build plan.</em></h1>
+      <p>Import REA Workbench analysis reports or browser captures. Search source-linked findings, compare two states, and prepare a reconstruction brief with clear unknowns.</p>
+      <div class="hero-actions">
+        <label class="primary-button" for="file-input">Import REA evidence</label>
+        <button class="secondary-button" id="sample-button" type="button">Load sample case</button>
+        <input id="file-input" type="file" accept=".json,application/json" multiple hidden>
       </div>
-    </aside>
+      <div class="privacy-note">Your evidence stays in this tab. Nothing is uploaded. Treat imported source text as untrusted; review it before sharing or sending it to another tool.</div>
+    </section>
 
-    <div class="workspace">
-      <header class="topbar">
-        <div class="crumbs"><span>Cases</span><span class="slash">/</span><strong id="crumbTitle">Notes export flow</strong></div>
-        <div class="top-actions">
-          <span class="save-state" id="saveState"><i></i> Saved locally</span>
-          <button class="button quiet" id="importButton" type="button">Import case</button>
-          <input id="importFile" type="file" accept="application/json,.json" hidden>
-          <button class="button primary" id="exportButton" type="button"><span>↧</span> Export report</button>
+    <section class="workspace" aria-label="Capture workspace">
+      <aside class="rail">
+        <div class="section-head"><div><span class="eyebrow">YOUR EVIDENCE</span><h2>Cases <span id="capture-count">0</span></h2></div></div>
+        <div id="capture-list" class="capture-list"><div class="empty-state">Import a REA Workbench report or browser capture. Add a second state to compare what the evidence records.</div></div>
+        <label id="dropzone" class="dropzone" for="file-input"><span>＋</span><strong>Drop JSON evidence here</strong><small>REA Workbench reports or browser captures</small></label>
+      </aside>
+
+      <section class="main-panel">
+        <div id="welcome-panel" class="welcome-panel">
+          <div class="welcome-icon">⌁</div><h2>One case file. Clear evidence.</h2>
+          <p>Import source analysis or a browser capture. Review each finding, compare revisions and prepare a brief that points back to its evidence.</p>
+          <div class="steps"><div><b>01</b><span>Run REA Workbench on a project you may inspect, or capture a browser page.</span></div><div><b>02</b><span>Import the JSON. It remains in this browser tab.</span></div><div><b>03</b><span>Compare reports and generate a source-linked handoff with unknowns.</span></div></div>
         </div>
-      </header>
-      <main id="mainContent">
-        <section class="view active" id="view-overview" data-view-panel="overview">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> INVESTIGATION CASE <span class="eyebrow-divider">/</span> <span id="caseDate">DEMO</span></div>
-          <div class="title-row">
-            <div class="title-copy">
-              <input class="case-title" id="caseTitle" aria-label="Case title">
-              <p class="lead">A clear trail from the first click to the final claim.</p>
-            </div>
-            <button class="button outline" id="newCaseButton" type="button"><span>＋</span> New case</button>
+
+        <div id="detail-panel" hidden>
+          <div class="detail-head"><div><div class="eyebrow">SELECTED PAGE</div><h2 id="detail-title">Capture</h2><a id="detail-url" class="page-url" target="_blank" rel="noreferrer"></a></div><button id="remove-button" class="quiet-button" type="button">Remove</button></div>
+          <div id="summary-grid" class="summary-grid"></div>
+          <div class="detail-grid">
+            <section class="card"><div class="card-head"><div><span class="eyebrow">VISIBLE STRUCTURE</span><h3>Page outline</h3></div><span id="outline-count" class="count-pill"></span></div><div id="outline-list" class="outline-list"></div></section>
+            <section class="card"><div class="card-head"><div><span class="eyebrow">OBSERVED CONTROLS</span><h3>Buttons &amp; fields</h3></div><span id="control-count" class="count-pill"></span></div><div id="control-list" class="token-list"></div></section>
+            <section class="card full" id="evidence-card"><div class="card-head"><div><span class="eyebrow">SOURCE-LINKED FINDINGS</span><h3>Investigation evidence</h3></div><span id="finding-count" class="count-pill"></span></div><div class="finding-toolbar"><input id="finding-search" type="search" placeholder="Search values, categories, files or symbols"><select id="finding-category" aria-label="Filter evidence category"><option value="">All categories</option></select></div><div id="finding-list" class="finding-list"></div></section>
+            <section class="card full"><div class="card-head"><div><span class="eyebrow">RENDERED VIEW</span><h3>Viewport screenshot</h3></div><span id="shot-dimensions" class="count-pill"></span></div><div id="screenshot-panel" class="screenshot-panel"></div></section>
+            <section class="card"><div class="card-head"><div><span class="eyebrow">LOADED PATHS</span><h3>Scripts &amp; stylesheets</h3></div><span id="asset-count" class="count-pill"></span></div><div id="asset-list" class="path-list"></div></section>
+            <section class="card"><div class="card-head"><div><span class="eyebrow">CAPTURE QUALITY</span><h3>Coverage &amp; limits</h3></div></div><div id="limitations" class="limit-list"></div></section>
           </div>
-          <div class="stats-grid" id="statsGrid"></div>
-
-          <div class="overview-grid">
-            <div class="main-column">
-              <section class="panel scope-panel">
-                <div class="panel-heading"><div><span class="section-kicker">01 / TARGET & SCOPE</span><h2>What are we looking at?</h2></div><span class="status-pill"><i></i> Scope recorded</span></div>
-                <div class="scope-fields">
-                  <label class="field"><span>Application / artifact</span><input id="caseTarget" aria-label="Application or artifact"></label>
-                  <label class="field"><span>Build / version</span><input id="caseVersion" aria-label="Build or version"></label>
-                  <label class="field"><span>Environment</span><input id="caseEnvironment" aria-label="Environment"></label>
-                  <label class="field"><span>Investigation date</span><input id="caseDateInput" type="date" aria-label="Investigation date"></label>
-                  <label class="field full"><span>Authorized scope</span><textarea id="caseScope" rows="2" aria-label="Authorized scope"></textarea></label>
-                </div>
-                <div class="scope-foot"><span class="scope-check">✓</span><span>Keep the investigation within software you own or have permission to inspect.</span><button class="text-button" id="editScopeButton" type="button">Edit scope</button></div>
-              </section>
-
-              <section class="panel flow-panel">
-                <div class="panel-heading"><div><span class="section-kicker">02 / USER JOURNEY</span><h2>Feature flow</h2><p class="panel-subtitle">Actions and outcomes, kept in order.</p></div><button class="button outline small" id="addStepButton" type="button">＋ Add step</button></div>
-                <div class="flow-list" id="flowPreview"></div>
-                <button class="panel-link" data-open-view="flow" type="button">Open the full flow <span>→</span></button>
-              </section>
-
-              <section class="panel findings-panel">
-                <div class="panel-heading"><div><span class="section-kicker">03 / FINDINGS</span><h2>What the evidence supports</h2></div><button class="button outline small" id="addEvidenceButton" type="button">＋ Add evidence</button></div>
-                <div class="finding-list" id="findingPreview"></div>
-                <button class="panel-link" data-open-view="evidence" type="button">Review evidence register <span>→</span></button>
-              </section>
-            </div>
-
-            <aside class="right-column">
-              <section class="side-panel summary-card">
-                <div class="side-panel-top"><span class="section-kicker">CASE HEALTH</span><span class="health-dot"></span></div>
-                <div class="health-title">Evidence coverage</div>
-                <div class="coverage-row"><strong id="coverageNumber">0%</strong><span id="coverageLabel">Findings linked</span></div>
-                <div class="progress-track"><span id="coverageBar"></span></div>
-                <p class="muted small-copy">Coverage is a simple count of findings with a cited source. It is not a truth score.</p>
-                <div class="mini-divider"></div>
-                <div class="check-row"><span class="check-circle">✓</span><span>Scope statement</span><strong id="scopeCheck">Done</strong></div>
-                <div class="check-row"><span class="check-circle" id="unknownCheckIcon">•</span><span>Open questions</span><strong id="unknownCount">0</strong></div>
-              </section>
-              <section class="quote-card">
-                <span class="quote-mark">“</span>
-                <p>Make every claim traceable. Leave the gaps visible.</p>
-                <span class="quote-caption">THE TRACEBOOK RULE</span>
-                <div class="quote-scribble" aria-hidden="true">✳</div>
-              </section>
-              <section class="side-panel export-card">
-                <span class="section-kicker">TAKE IT WITH YOU</span>
-                <h3>A report people can review.</h3>
-                <p class="muted small-copy">Export a standalone HTML, Markdown, or portable JSON case file.</p>
-                <div class="export-actions">
-                  <button class="export-option" data-export="html" type="button"><span class="file-icon html">H</span><span><strong>Standalone HTML</strong><small>Shareable, with evidence</small></span><span class="arrow">↗</span></button>
-                  <button class="export-option" data-export="markdown" type="button"><span class="file-icon md">M</span><span><strong>Markdown report</strong><small>For docs and GitHub</small></span><span class="arrow">↗</span></button>
-                  <button class="export-option" data-export="json" type="button"><span class="file-icon json">{ }</span><span><strong>Portable case file</strong><small>Backup or move devices</small></span><span class="arrow">↗</span></button>
-                </div>
-              </section>
-            </aside>
-          </div>
-          <footer class="page-footer"><span>TRACEBOOK <span class="footer-dot">·</span> LOCAL-FIRST INVESTIGATION NOTES</span><span>Sample case is fictional and illustrative.</span></footer>
-        </section>
-
-        <section class="view" id="view-flow" data-view-panel="flow">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> CASE FILE <span class="eyebrow-divider">/</span> FEATURE FLOW</div>
-          <div class="page-title-row"><div><h1>Feature flow</h1><p class="lead">Follow the action, result, and supporting evidence in sequence.</p></div><button class="button primary" id="addStepButtonFlow" type="button">＋ Add step</button></div>
-          <div class="flow-board"><div class="flow-legend"><span><i class="legend-observed"></i> User action</span><span><i class="legend-result"></i> Observed result</span><span><i class="legend-evidence"></i> Linked evidence</span></div><div id="flowFull"></div></div>
-        </section>
-
-        <section class="view" id="view-evidence" data-view-panel="evidence">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> CASE FILE <span class="eyebrow-divider">/</span> EVIDENCE REGISTER</div>
-          <div class="page-title-row"><div><h1>Evidence register</h1><p class="lead">Separate what you observed from what you infer and what is still unknown.</p></div><button class="button primary" id="addEvidenceButtonPage" type="button">＋ Add evidence</button></div>
-          <div class="evidence-toolbar"><div class="search-box"><span>⌕</span><input id="evidenceSearch" type="search" placeholder="Search claims, sources, or notes" aria-label="Search evidence"></div><div class="filter-tabs" role="group" aria-label="Filter evidence"><button class="filter-tab active" data-filter="all" type="button">All <span id="filterAll">0</span></button><button class="filter-tab" data-filter="observed" type="button">Observed <span id="filterObserved">0</span></button><button class="filter-tab" data-filter="inference" type="button">Inference <span id="filterInference">0</span></button><button class="filter-tab" data-filter="unknown" type="button">Unknown <span id="filterUnknown">0</span></button></div></div>
-          <div class="evidence-list" id="evidenceList"></div>
-        </section>
-
-        <section class="view" id="view-report" data-view-panel="report">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> CASE FILE <span class="eyebrow-divider">/</span> REPORT PREVIEW</div>
-          <div class="page-title-row"><div><h1>Investigation report</h1><p class="lead">A self-contained write-up with scope, steps, evidence, and unresolved questions.</p></div><div class="button-row"><button class="button outline" id="printButton" type="button">Print / Save PDF</button><button class="button primary" data-export="html" type="button">Export HTML</button></div></div>
-          <article class="report-paper" id="reportPreview"></article>
-        </section>
-      </main>
-    </div>
-  </div>
-
-  <dialog id="evidenceDialog" class="modal">
-    <form method="dialog" id="evidenceForm">
-      <div class="modal-heading"><div><span class="section-kicker">NEW RECORD</span><h2>Add evidence</h2><p class="muted">Write one claim and point to the material that supports it.</p></div><button class="icon-button close-modal" value="cancel" aria-label="Close">×</button></div>
-      <label class="field"><span>Claim or open question</span><textarea id="evidenceText" required rows="3" placeholder="What did you observe, infer, or fail to confirm?"></textarea></label>
-      <div class="form-grid">
-        <label class="field"><span>Evidence type</span><select id="evidenceType"><option value="observed">Observed</option><option value="inference">Inference</option><option value="unknown">Unknown</option></select></label>
-        <label class="field"><span>Related flow step</span><select id="evidenceStep"><option value="">No step linked</option></select></label>
-      </div>
-      <label class="field"><span>Source reference</span><input id="evidenceSource" placeholder="URL, file path, function, capture ID, or ‘not yet known’"></label>
-      <label class="field"><span>Supporting excerpt / reasoning</span><textarea id="evidenceNote" rows="2" placeholder="Quote a relevant line, describe the capture, or explain the inference."></textarea></label>
-      <label class="field file-field"><span>Attach a screenshot (optional)</span><input id="evidenceImage" type="file" accept="image/*"><small>Resized locally before storage. Inspect images before exporting or sharing.</small></label>
-      <div class="modal-actions"><button class="button quiet" value="cancel">Cancel</button><button class="button primary" id="saveEvidence" value="save">Save evidence</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="stepDialog" class="modal">
-    <form method="dialog" id="stepForm">
-      <div class="modal-heading"><div><span class="section-kicker">NEW RECORD</span><h2>Add flow step</h2><p class="muted">Keep the action separate from the observed result.</p></div><button class="icon-button close-modal" value="cancel" aria-label="Close">×</button></div>
-      <label class="field"><span>What did you do?</span><input id="stepAction" required placeholder="e.g. Select Export CSV"></label>
-      <label class="field"><span>What happened?</span><textarea id="stepResult" rows="3" required placeholder="Record only what you could observe."></textarea></label>
-      <label class="field"><span>Notes / conditions</span><input id="stepNotes" placeholder="Account state, platform, timing, or relevant setup"></label>
-      <div class="modal-actions"><button class="button quiet" value="cancel">Cancel</button><button class="button primary" id="saveStep" value="save">Add to flow</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="aboutDialog" class="modal about-modal">
-    <form method="dialog">
-      <div class="modal-heading"><div><span class="section-kicker">ABOUT THIS PROJECT</span><h2>Evidence before explanation.</h2></div><button class="icon-button close-modal" value="cancel" aria-label="Close">×</button></div>
-      <p>Tracebook is a local-first notebook for focused software teardowns. It helps make a report reviewable by keeping each statement connected to a source and marking unknowns plainly.</p>
-      <div class="about-note"><strong>It does not inspect the target for you.</strong><br>Use a tool such as a debugger, browser capture, source review, or REA to gather evidence. Tracebook organizes what you found.</div>
-      <p class="muted">Only use it for software you own or are explicitly authorized to inspect. This demo case is fictional. Case data stays in this browser unless you export it.</p>
-      <div class="modal-actions"><button class="button primary" value="cancel">Got it</button></div>
-    </form>
-  </dialog>
-
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <script src="app.js"></script>
-</body>
-</html>
-
-														174 text <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f3ee">
-  <meta name="description" content="A local-first evidence notebook for software feature teardowns.">
-  <title>Tracebook — Evidence-led software teardowns</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <div class="app-shell">
-    <aside class="sidebar" aria-label="Workspace navigation">
-      <a class="bran
-						175 container
-							176 container remote
-								177 button remote
-							178 container Restricted Mode: Some features are disabled because this window is not trusted.
-								179 button Restricted Mode: Some features are disabled because this window is not trusted.
-									180 text 
-									181 text  Restricted Mode
-							182 container No Problems
-								183 button No Problems
-									184 text 
-									185 text  0 
-									186 text 
-									187 text  0
-							188 container Notifications
-								189 button Notifications
-							190 container Copilot disabled
-								191 button Copilot disabled
-							192 container HTML
-								193 button HTML
-							194 container Editor Language Status: $(copilot) No inline suggestion available, Inline suggestions
-								195 button Editor Language Status: $(copilot) No inline suggestion available, Inline suggestions
-							196 container LF
-								197 button LF
-							198 container UTF-8
-								199 button UTF-8
-							200 container Spaces: 2
-								201 button Spaces: 2
-							202 container Ln 1, Col 1
-								203 button Ln 1, Col 1
-							204 container Screen Reader Optimized
-								205 button Screen Reader Optimized
-					206 text Language Markdown was automatically detected and set as the language mode.
-	207 close button
-	208 full screen button Help: this button also has an action to zoom the window, Secondary Actions: zoom the window
-	209 minimise button
-210 menu bar
-	211 Code
-	212 File
-	213 Edit
-	214 Selection
-	215 View
-	216 Go
-	217 Run
-	218 Terminal
-	219 Window
-	220 Help
-
-The focused UI element is 173 editor (settable) Description: index.html, Value: <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f4f3ee">
-  <meta name="description" content="A local-first evidence notebook for software feature teardowns.">
-  <title>Tracebook — Evidence-led software teardowns</title>
-  <link rel="stylesheet" href="styles.css">
-</head>
-<body>
-  <div class="app-shell">
-    <aside class="sidebar" aria-label="Workspace navigation">
-      <a class="brand" href="#" aria-label="Tracebook home">
-        <span class="brand-mark" aria-hidden="true">T<span>↗</span></span>
-        <span>tracebook</span>
-      </a>
-      <div class="workspace-label">WORKSPACE</div>
-      <button class="case-switcher" id="caseSwitcher" type="button">
-        <span class="case-avatar">TB</span>
-        <span class="case-switch-copy"><strong>My investigations</strong><small>Local workspace</small></span>
-        <span class="chevron">⌄</span>
-      </button>
-      <div class="nav-label">CASE FILE</div>
-      <nav class="side-nav" id="sideNav">
-        <button class="nav-item active" data-view="overview"><span class="nav-icon">◫</span>Overview</button>
-        <button class="nav-item" data-view="flow"><span class="nav-icon">↳</span>Feature flow<span class="nav-count" id="stepCount">03</span></button>
-        <button class="nav-item" data-view="evidence"><span class="nav-icon">⌕</span>Evidence<span class="nav-count" id="evidenceCount">06</span></button>
-        <button class="nav-item" data-view="report"><span class="nav-icon">▤</span>Report</button>
-      </nav>
-      <div class="sidebar-bottom">
-        <div class="privacy-card">
-          <span class="privacy-icon">◉</span>
-          <div><strong>Your notes stay here</strong><p>Saved in this browser. Nothing is uploaded.</p></div>
         </div>
-        <button class="help-link" id="aboutButton" type="button"><span>ⓘ</span> About Tracebook</button>
-        <div class="user-chip">
-          <span class="user-avatar">DA</span>
-          <span><strong>Investigator</strong><small>Personal workspace</small></span>
-          <button id="workspaceMenu" class="icon-button" type="button" aria-label="Workspace actions">•••</button>
+
+        <div id="compare-panel" hidden>
+          <div class="section-head compare-heading"><div><div class="eyebrow">COMPARE TWO CAPTURES</div><h2>What changed?</h2></div><button id="brief-button" class="primary-button compact" type="button">Generate build brief</button></div>
+          <div class="compare-selectors"><label>Before<select id="before-select"></select></label><label>After<select id="after-select"></select></label></div>
+          <div id="visual-diff" class="visual-diff"></div>
+          <div id="diff-results" class="diff-results"></div>
+          <section id="brief-panel" class="card brief-panel" hidden><div class="card-head"><div><span class="eyebrow">EVIDENCE-LED HANDOFF</span><h3>Reconstruction brief</h3></div><div class="brief-actions"><button id="copy-brief" class="secondary-button small" type="button">Copy</button><button id="download-brief" class="secondary-button small" type="button">Download .md</button></div></div><textarea id="brief-output" spellcheck="false" readonly></textarea><p class="fineprint">The brief separates recorded observations from interpretation and unknowns. Review it before using or sharing it.</p></section>
         </div>
-      </div>
-    </aside>
-
-    <div class="workspace">
-      <header class="topbar">
-        <div class="crumbs"><span>Cases</span><span class="slash">/</span><strong id="crumbTitle">Notes export flow</strong></div>
-        <div class="top-actions">
-          <span class="save-state" id="saveState"><i></i> Saved locally</span>
-          <button class="button quiet" id="importButton" type="button">Import case</button>
-          <input id="importFile" type="file" accept="application/json,.json" hidden>
-          <button class="button primary" id="exportButton" type="button"><span>↧</span> Export report</button>
-        </div>
-      </header>
-      <main id="mainContent">
-        <section class="view active" id="view-overview" data-view-panel="overview">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> INVESTIGATION CASE <span class="eyebrow-divider">/</span> <span id="caseDate">DEMO</span></div>
-          <div class="title-row">
-            <div class="title-copy">
-              <input class="case-title" id="caseTitle" aria-label="Case title">
-              <p class="lead">A clear trail from the first click to the final claim.</p>
-            </div>
-            <button class="button outline" id="newCaseButton" type="button"><span>＋</span> New case</button>
-          </div>
-          <div class="stats-grid" id="statsGrid"></div>
-
-          <div class="overview-grid">
-            <div class="main-column">
-              <section class="panel scope-panel">
-                <div class="panel-heading"><div><span class="section-kicker">01 / TARGET & SCOPE</span><h2>What are we looking at?</h2></div><span class="status-pill"><i></i> Scope recorded</span></div>
-                <div class="scope-fields">
-                  <label class="field"><span>Application / artifact</span><input id="caseTarget" aria-label="Application or artifact"></label>
-                  <label class="field"><span>Build / version</span><input id="caseVersion" aria-label="Build or version"></label>
-                  <label class="field"><span>Environment</span><input id="caseEnvironment" aria-label="Environment"></label>
-                  <label class="field"><span>Investigation date</span><input id="caseDateInput" type="date" aria-label="Investigation date"></label>
-                  <label class="field full"><span>Authorized scope</span><textarea id="caseScope" rows="2" aria-label="Authorized scope"></textarea></label>
-                </div>
-                <div class="scope-foot"><span class="scope-check">✓</span><span>Keep the investigation within software you own or have permission to inspect.</span><button class="text-button" id="editScopeButton" type="button">Edit scope</button></div>
-              </section>
-
-              <section class="panel flow-panel">
-                <div class="panel-heading"><div><span class="section-kicker">02 / USER JOURNEY</span><h2>Feature flow</h2><p class="panel-subtitle">Actions and outcomes, kept in order.</p></div><button class="button outline small" id="addStepButton" type="button">＋ Add step</button></div>
-                <div class="flow-list" id="flowPreview"></div>
-                <button class="panel-link" data-open-view="flow" type="button">Open the full flow <span>→</span></button>
-              </section>
-
-              <section class="panel findings-panel">
-                <div class="panel-heading"><div><span class="section-kicker">03 / FINDINGS</span><h2>What the evidence supports</h2></div><button class="button outline small" id="addEvidenceButton" type="button">＋ Add evidence</button></div>
-                <div class="finding-list" id="findingPreview"></div>
-                <button class="panel-link" data-open-view="evidence" type="button">Review evidence register <span>→</span></button>
-              </section>
-            </div>
-
-            <aside class="right-column">
-              <section class="side-panel summary-card">
-                <div class="side-panel-top"><span class="section-kicker">CASE HEALTH</span><span class="health-dot"></span></div>
-                <div class="health-title">Evidence coverage</div>
-                <div class="coverage-row"><strong id="coverageNumber">0%</strong><span id="coverageLabel">Findings linked</span></div>
-                <div class="progress-track"><span id="coverageBar"></span></div>
-                <p class="muted small-copy">Coverage is a simple count of findings with a cited source. It is not a truth score.</p>
-                <div class="mini-divider"></div>
-                <div class="check-row"><span class="check-circle">✓</span><span>Scope statement</span><strong id="scopeCheck">Done</strong></div>
-                <div class="check-row"><span class="check-circle" id="unknownCheckIcon">•</span><span>Open questions</span><strong id="unknownCount">0</strong></div>
-              </section>
-              <section class="quote-card">
-                <span class="quote-mark">“</span>
-                <p>Make every claim traceable. Leave the gaps visible.</p>
-                <span class="quote-caption">THE TRACEBOOK RULE</span>
-                <div class="quote-scribble" aria-hidden="true">✳</div>
-              </section>
-              <section class="side-panel export-card">
-                <span class="section-kicker">TAKE IT WITH YOU</span>
-                <h3>A report people can review.</h3>
-                <p class="muted small-copy">Export a standalone HTML, Markdown, or portable JSON case file.</p>
-                <div class="export-actions">
-                  <button class="export-option" data-export="html" type="button"><span class="file-icon html">H</span><span><strong>Standalone HTML</strong><small>Shareable, with evidence</small></span><span class="arrow">↗</span></button>
-                  <button class="export-option" data-export="markdown" type="button"><span class="file-icon md">M</span><span><strong>Markdown report</strong><small>For docs and GitHub</small></span><span class="arrow">↗</span></button>
-                  <button class="export-option" data-export="json" type="button"><span class="file-icon json">{ }</span><span><strong>Portable case file</strong><small>Backup or move devices</small></span><span class="arrow">↗</span></button>
-                </div>
-              </section>
-            </aside>
-          </div>
-          <footer class="page-footer"><span>TRACEBOOK <span class="footer-dot">·</span> LOCAL-FIRST INVESTIGATION NOTES</span><span>Sample case is fictional and illustrative.</span></footer>
-        </section>
-
-        <section class="view" id="view-flow" data-view-panel="flow">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> CASE FILE <span class="eyebrow-divider">/</span> FEATURE FLOW</div>
-          <div class="page-title-row"><div><h1>Feature flow</h1><p class="lead">Follow the action, result, and supporting evidence in sequence.</p></div><button class="button primary" id="addStepButtonFlow" type="button">＋ Add step</button></div>
-          <div class="flow-board"><div class="flow-legend"><span><i class="legend-observed"></i> User action</span><span><i class="legend-result"></i> Observed result</span><span><i class="legend-evidence"></i> Linked evidence</span></div><div id="flowFull"></div></div>
-        </section>
-
-        <section class="view" id="view-evidence" data-view-panel="evidence">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> CASE FILE <span class="eyebrow-divider">/</span> EVIDENCE REGISTER</div>
-          <div class="page-title-row"><div><h1>Evidence register</h1><p class="lead">Separate what you observed from what you infer and what is still unknown.</p></div><button class="button primary" id="addEvidenceButtonPage" type="button">＋ Add evidence</button></div>
-          <div class="evidence-toolbar"><div class="search-box"><span>⌕</span><input id="evidenceSearch" type="search" placeholder="Search claims, sources, or notes" aria-label="Search evidence"></div><div class="filter-tabs" role="group" aria-label="Filter evidence"><button class="filter-tab active" data-filter="all" type="button">All <span id="filterAll">0</span></button><button class="filter-tab" data-filter="observed" type="button">Observed <span id="filterObserved">0</span></button><button class="filter-tab" data-filter="inference" type="button">Inference <span id="filterInference">0</span></button><button class="filter-tab" data-filter="unknown" type="button">Unknown <span id="filterUnknown">0</span></button></div></div>
-          <div class="evidence-list" id="evidenceList"></div>
-        </section>
-
-        <section class="view" id="view-report" data-view-panel="report">
-          <div class="eyebrow"><span class="eyebrow-dot"></span> CASE FILE <span class="eyebrow-divider">/</span> REPORT PREVIEW</div>
-          <div class="page-title-row"><div><h1>Investigation report</h1><p class="lead">A self-contained write-up with scope, steps, evidence, and unresolved questions.</p></div><div class="button-row"><button class="button outline" id="printButton" type="button">Print / Save PDF</button><button class="button primary" data-export="html" type="button">Export HTML</button></div></div>
-          <article class="report-paper" id="reportPreview"></article>
-        </section>
-      </main>
-    </div>
-  </div>
-
-  <dialog id="evidenceDialog" class="modal">
-    <form method="dialog" id="evidenceForm">
-      <div class="modal-heading"><div><span class="section-kicker">NEW RECORD</span><h2>Add evidence</h2><p class="muted">Write one claim and point to the material that supports it.</p></div><button class="icon-button close-modal" value="cancel" aria-label="Close">×</button></div>
-      <label class="field"><span>Claim or open question</span><textarea id="evidenceText" required rows="3" placeholder="What did you observe, infer, or fail to confirm?"></textarea></label>
-      <div class="form-grid">
-        <label class="field"><span>Evidence type</span><select id="evidenceType"><option value="observed">Observed</option><option value="inference">Inference</option><option value="unknown">Unknown</option></select></label>
-        <label class="field"><span>Related flow step</span><select id="evidenceStep"><option value="">No step linked</option></select></label>
-      </div>
-      <label class="field"><span>Source reference</span><input id="evidenceSource" placeholder="URL, file path, function, capture ID, or ‘not yet known’"></label>
-      <label class="field"><span>Supporting excerpt / reasoning</span><textarea id="evidenceNote" rows="2" placeholder="Quote a relevant line, describe the capture, or explain the inference."></textarea></label>
-      <label class="field file-field"><span>Attach a screenshot (optional)</span><input id="evidenceImage" type="file" accept="image/*"><small>Resized locally before storage. Inspect images before exporting or sharing.</small></label>
-      <div class="modal-actions"><button class="button quiet" value="cancel">Cancel</button><button class="button primary" id="saveEvidence" value="save">Save evidence</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="stepDialog" class="modal">
-    <form method="dialog" id="stepForm">
-      <div class="modal-heading"><div><span class="section-kicker">NEW RECORD</span><h2>Add flow step</h2><p class="muted">Keep the action separate from the observed result.</p></div><button class="icon-button close-modal" value="cancel" aria-label="Close">×</button></div>
-      <label class="field"><span>What did you do?</span><input id="stepAction" required placeholder="e.g. Select Export CSV"></label>
-      <label class="field"><span>What happened?</span><textarea id="stepResult" rows="3" required placeholder="Record only what you could observe."></textarea></label>
-      <label class="field"><span>Notes / conditions</span><input id="stepNotes" placeholder="Account state, platform, timing, or relevant setup"></label>
-      <div class="modal-actions"><button class="button quiet" value="cancel">Cancel</button><button class="button primary" id="saveStep" value="save">Add to flow</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="aboutDialog" class="modal about-modal">
-    <form method="dialog">
-      <div class="modal-heading"><div><span class="section-kicker">ABOUT THIS PROJECT</span><h2>Evidence before explanation.</h2></div><button class="icon-button close-modal" value="cancel" aria-label="Close">×</button></div>
-      <p>Tracebook is a local-first notebook for focused software teardowns. It helps make a report reviewable by keeping each statement connected to a source and marking unknowns plainly.</p>
-      <div class="about-note"><strong>It does not inspect the target for you.</strong><br>Use a tool such as a debugger, browser capture, source review, or REA to gather evidence. Tracebook organizes what you found.</div>
-      <p class="muted">Only use it for software you own or are explicitly authorized to inspect. This demo case is fictional. Case data stays in this browser unless you export it.</p>
-      <div class="modal-actions"><button class="button primary" value="cancel">Got it</button></div>
-    </form>
-  </dialog>
-
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      </section>
+    </section>
+    <footer>REA Rebuild Studio reads imported reports and captures only. It does not visit websites, authenticate, reveal private prompts, or infer server-side code. Use it only for software you own or are authorized to inspect.</footer>
+  </main>
+  <div id="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
 </body>
 </html>
